@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pesquisa de Satisfação</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light;
+    /* Identidade padrão (clínica). O resolver devolve o branding do tenant
+       (Company no Twenty) e o JS sobrescreve estas variáveis. */
+    --verde-consultorio: #0F4C46;  /* primária: texto, botões */
+    --menta-nevoa: #E3F2EC;        /* fundo da página */
+    --hortela: #8FD0C0;            /* linha do sorriso, hover */
+    --coral-sorriso: #F2664F;      /* acento quente: sorriso preenchido, foco */
+    --branco-gelo: #FBFEFC;        /* superfície dos campos */
+    --tinta: #16302C;              /* texto */
+    --texto-suave: #4A6B64;        /* texto secundário */
+    --borda-suave: #BFDCD2;        /* bordas */
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: var(--menta-nevoa);
+    background-image: radial-gradient(120% 60% at 50% 0%, var(--branco-gelo) 0%, var(--menta-nevoa) 55%);
+    color: var(--tinta);
+    padding: 40px 20px 32px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  main { width: 100%; max-width: 620px; }
+  .marca {
+    display: flex; align-items: center; gap: 10px;
+    color: var(--verde-consultorio); font-weight: 700; font-size: .95rem;
+    margin-bottom: 28px;
+  }
+  .marca svg { flex: none; }
+  h1 {
+    font-family: "Fraunces", Georgia, "Times New Roman", serif;
+    font-weight: 600; font-size: clamp(1.7rem, 5.4vw, 2.3rem);
+    line-height: 1.15; letter-spacing: -0.01em;
+    margin: 0 0 10px; color: var(--verde-consultorio);
+    max-width: 20ch;
+  }
+  .hello {
+    margin: 0 0 8px; font-size: 1.05rem; color: var(--texto-suave);
+  }
+  .hello strong { color: var(--tinta); }
+  .pergunta-sub {
+    margin: 0 0 26px; font-size: 1.05rem; line-height: 1.5; color: var(--texto-suave);
+    max-width: 52ch;
+  }
+
+  /* A escala é um sorriso: os botões seguem uma curva suave, o do meio mais baixo. */
+  .sorriso-wrap { margin: 8px 0 0; }
+  .scale {
+    display: flex; justify-content: space-between; gap: 6px;
+    padding: 0 2px; list-style: none; margin: 0;
+  }
+  .scale button {
+    flex: 1 1 0; min-width: 0; aspect-ratio: 1 / 1; height: auto;
+    border-radius: 50%; border: 1.5px solid var(--borda-suave);
+    background: var(--branco-gelo); color: var(--verde-consultorio);
+    font-family: "Fraunces", Georgia, serif; font-weight: 700;
+    font-size: clamp(1rem, 3.4vw, 1.25rem);
+    cursor: pointer; padding: 0; line-height: 1;
+    transition: transform .15s ease, background .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  /* curva do sorriso: extremidades em cima, meio embaixo */
+  .scale button:nth-child(1),  .scale button:nth-child(11) { transform: translateY(0); }
+  .scale button:nth-child(2),  .scale button:nth-child(10) { transform: translateY(5px); }
+  .scale button:nth-child(3),  .scale button:nth-child(9)  { transform: translateY(9px); }
+  .scale button:nth-child(4),  .scale button:nth-child(8)  { transform: translateY(12px); }
+  .scale button:nth-child(5),  .scale button:nth-child(7)  { transform: translateY(14px); }
+  .scale button:nth-child(6) { transform: translateY(15px); }
+  .scale button:hover { border-color: var(--verde-consultorio); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hortela) 45%, transparent); }
+  .scale button[aria-pressed="true"] {
+    background: var(--verde-consultorio); border-color: var(--verde-consultorio);
+    color: #fff; box-shadow: 0 6px 16px color-mix(in srgb, var(--verde-consultorio) 35%, transparent);
+  }
+  .scale button[aria-pressed="true"]:hover { box-shadow: 0 6px 16px color-mix(in srgb, var(--verde-consultorio) 35%, transparent); }
+  /* a nota escolhida levanta um pouco, sem quebrar a curva */
+  .scale button[aria-pressed="true"]:nth-child(1),
+  .scale button[aria-pressed="true"]:nth-child(11) { transform: translateY(-4px); }
+  .scale button[aria-pressed="true"]:nth-child(2),
+  .scale button[aria-pressed="true"]:nth-child(10) { transform: translateY(1px); }
+  .scale button[aria-pressed="true"]:nth-child(3),
+  .scale button[aria-pressed="true"]:nth-child(9)  { transform: translateY(5px); }
+  .scale button[aria-pressed="true"]:nth-child(4),
+  .scale button[aria-pressed="true"]:nth-child(8)  { transform: translateY(8px); }
+  .scale button[aria-pressed="true"]:nth-child(5),
+  .scale button[aria-pressed="true"]:nth-child(7)  { transform: translateY(10px); }
+  .scale button[aria-pressed="true"]:nth-child(6) { transform: translateY(11px); }
+
+  .sorriso-linha { display: block; width: 100%; height: 26px; margin-top: 14px; }
+  .sorriso-linha .trilho { stroke: var(--hortela); stroke-width: 3; fill: none; stroke-linecap: round; opacity: .7; }
+  .sorriso-linha .preenchido { stroke: var(--coral-sorriso); stroke-width: 3.5; fill: none; stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
+
+  .labels {
+    display: flex; justify-content: space-between; gap: 16px;
+    color: var(--texto-suave); font-size: .92rem; margin: 10px 2px 0;
+  }
+  .labels span:last-child { text-align: right; }
+
+  label { display: block; font-weight: 700; margin: 30px 0 8px; color: var(--verde-consultorio); }
+  label .opcional { font-weight: 400; color: var(--texto-suave); }
+  textarea {
+    width: 100%; min-height: 104px; resize: vertical; padding: 14px 16px;
+    border: 1.5px solid var(--borda-suave); border-radius: 20px;
+    background: var(--branco-gelo); color: var(--tinta);
+    font: inherit; font-size: 1rem; line-height: 1.5;
+  }
+  textarea::placeholder { color: var(--texto-suave); opacity: .75; }
+  textarea:focus { outline: none; border-color: var(--verde-consultorio); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hortela) 50%, transparent); }
+  .hint { color: var(--texto-suave); font-size: .88rem; margin: 8px 0 0; line-height: 1.45; }
+
+  .submit {
+    width: 100%; margin-top: 28px; height: 56px; border: 0; border-radius: 999px;
+    background: var(--verde-consultorio); color: #fff;
+    font: inherit; font-size: 1.08rem; font-weight: 700; cursor: pointer;
+    transition: background .15s ease, transform .15s ease;
+  }
+  .submit:hover { filter: brightness(1.18); }
+  .submit:active { transform: scale(.99); }
+  .submit:disabled { background: var(--texto-suave); cursor: wait; }
+
+  :focus-visible { outline: 3px solid var(--coral-sorriso); outline-offset: 3px; }
+  .scale button:focus-visible { outline-offset: 2px; }
+
+  .status { margin-top: 14px; color: #B33724; font-size: .97rem; min-height: 1.3em; font-weight: 700; }
+  .spinner { color: var(--texto-suave); padding: 48px 0; font-size: 1.05rem; }
+  .error, .thanks { padding-top: 24px; }
+  .error h1, .thanks h1 { max-width: none; }
+  .error p, .thanks p { color: var(--texto-suave); line-height: 1.6; font-size: 1.05rem; max-width: 52ch; }
+  .thanks .sorriso-grande { margin-bottom: 20px; }
+  footer { text-align: center; color: var(--texto-suave); font-size: .85rem; margin-top: 36px; }
+
+  @media (max-width: 520px) {
+    body { padding: 28px 16px 24px; }
+    .marca { margin-bottom: 20px; }
+    .scale { flex-wrap: wrap; justify-content: center; gap: 8px; }
+    .scale button {
+      flex: 0 0 calc(16.666% - 7px); aspect-ratio: 1 / 1;
+      font-size: 1.05rem;
+    }
+    /* em duas fileiras a curva vira uma onda suave */
+    .scale button:nth-child(n) { transform: translateY(0); }
+    .scale button:nth-child(7), .scale button:nth-child(8),
+    .scale button:nth-child(9), .scale button:nth-child(10),
+    .scale button:nth-child(11) { transform: translateY(6px); }
+    .scale button[aria-pressed="true"]:nth-child(n) { transform: translateY(-3px); }
+    .scale button[aria-pressed="true"]:nth-child(7),
+    .scale button[aria-pressed="true"]:nth-child(8),
+    .scale button[aria-pressed="true"]:nth-child(9),
+    .scale button[aria-pressed="true"]:nth-child(10),
+    .scale button[aria-pressed="true"]:nth-child(11) { transform: translateY(3px); }
+    .sorriso-linha { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="spinner" id="loading">Carregando pesquisa…</div>
+</main>
+<script>
+(function () {
+  var RESOLVE_URL = "https://n8n.esquinaco.com.br/webhook/nps-resolve";
+  var RESPONDER_URL = "https://n8n.esquinaco.com.br/webhook/nps-responder";
+  var app = document.getElementById("app");
+  var params = new URLSearchParams(location.search);
+  var token = params.get("t") || "";
+  var nota = null;
+
+  /* Branding do tenant, devolvido pelo resolver a partir da Company
+     (campo npsContexto no Twenty). Sem branding, vale o padrão (clínica). */
+  var BRANDING = null;
+  var COMPANY_NAME = "";
+
+  var DEFAULT_BRANDING = {
+    primaria: "#0F4C46", fundo: "#E3F2EC", linha: "#8FD0C0", acento: "#F2664F",
+    superficie: "#FBFEFC", texto: "#16302C", textoSuave: "#4A6B64", borda: "#BFDCD2",
+    pergunta: "De 0 a 10, o quanto você recomendaria a clínica para um amigo ou familiar?",
+    subtitulo: "Sua experiência de hoje vale muito pra gente — leva menos de um minuto.",
+    comentarioPlaceholder: "Conte pra gente, se quiser…",
+    agradecimentoTitulo: "Obrigado!",
+    agradecimentoTexto: "Sua resposta foi registrada. Agradecemos por dedicar um momento para nos avaliar — sua opinião nos ajuda a cuidar cada vez melhor de você."
+  };
+
+  function branding() { return BRANDING || DEFAULT_BRANDING; }
+
+  function applyBranding(b) {
+    if (!b) return;
+    BRANDING = b;
+    var r = document.documentElement.style;
+    r.setProperty("--verde-consultorio", b.primaria);
+    r.setProperty("--menta-nevoa", b.fundo);
+    r.setProperty("--hortela", b.linha);
+    r.setProperty("--coral-sorriso", b.acento);
+    r.setProperty("--branco-gelo", b.superficie);
+    r.setProperty("--tinta", b.texto);
+    r.setProperty("--texto-suave", b.textoSuave);
+    r.setProperty("--borda-suave", b.borda);
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function marcaSVG() {
+    return '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="none" style="stroke:var(--verde-consultorio)" stroke-width="1.6"/><path d="M7 12.5 Q13 18.5 19 12.5" fill="none" style="stroke:var(--coral-sorriso)" stroke-width="2" stroke-linecap="round"/><circle cx="9.5" cy="9.5" r="1.3" style="fill:var(--verde-consultorio)"/><circle cx="16.5" cy="9.5" r="1.3" style="fill:var(--verde-consultorio)"/></svg>';
+  }
+
+  function marcaNome() { return COMPANY_NAME || "Pesquisa de satisfação"; }
+
+  function showError(title, msg) {
+    app.innerHTML =
+      '<div class="marca">' + marcaSVG() + '<span>' + esc(marcaNome()) + '</span></div>' +
+      '<div class="error"><h1>' + esc(title) + '</h1><p>' + esc(msg) + '</p>' +
+      '<p>Se você recebeu este link recentemente, tente abri-lo novamente. ' +
+      'Se o problema continuar, fale com quem enviou a pesquisa.</p></div>' +
+      '<footer>Pesquisa de satisfação</footer>';
+  }
+
+  function showThanks() {
+    var b = branding();
+    app.innerHTML =
+      '<div class="marca">' + marcaSVG() + '<span>' + esc(marcaNome()) + '</span></div>' +
+      '<div class="thanks">' +
+      '<svg class="sorriso-grande" width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="34" style="fill:var(--verde-consultorio)"/><path d="M20 34 Q36 52 52 34" fill="none" style="stroke:var(--coral-sorriso)" stroke-width="4" stroke-linecap="round"/><circle cx="26" cy="26" r="3" fill="#fff"/><circle cx="46" cy="26" r="3" fill="#fff"/></svg>' +
+      '<h1>' + esc(b.agradecimentoTitulo) + '</h1>' +
+      '<p>' + esc(b.agradecimentoTexto) + '</p></div>' +
+      '<footer>Pesquisa de satisfação</footer>';
+  }
+
+  function renderForm(data) {
+    var b = branding();
+    var companyName = data.companyName || "";
+    var personFirstName = data.personFirstName || "";
+    var greeting = personFirstName ? "<p class=\"hello\">Olá, <strong>" + esc(personFirstName) + "</strong>!</p>" : "";
+    var buttons = "";
+    for (var i = 0; i <= 10; i++) {
+      buttons += '<button type="button" data-nota="' + i + '" aria-pressed="false" aria-label="Nota ' + i + ' de 10">' + i + '</button>';
+    }
+    app.innerHTML =
+      '<div class="marca">' + marcaSVG() + '<span>' + esc(companyName) + '</span></div>' +
+      greeting +
+      '<h1>' + esc(b.pergunta) + '</h1>' +
+      '<p class="pergunta-sub">' + esc(b.subtitulo) + '</p>' +
+      '<form id="nps-form" novalidate>' +
+      '<div class="sorriso-wrap"><div class="scale" role="group" aria-label="Nota de 0 a 10">' + buttons + '</div>' +
+      '<svg class="sorriso-linha" viewBox="0 0 600 26" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path class="trilho" id="sorrisoTrilho" d="M10 4 Q300 44 590 4"/>' +
+      '<path class="preenchido" id="sorrisoPreenchido" d="M10 4 Q300 44 590 4"/></svg></div>' +
+      '<div class="labels"><span>Não recomendaria</span><span>Recomendaria muito</span></div>' +
+      '<label for="comentario">Quer contar um pouco mais? <span class="opcional">(opcional)</span></label>' +
+      '<textarea id="comentario" maxlength="2000" placeholder="' + esc(b.comentarioPlaceholder) + '"></textarea>' +
+      '<p class="hint">Sua resposta será usada apenas para melhorar o atendimento.</p>' +
+      '<button class="submit" type="submit" id="submitBtn">Enviar minha resposta</button>' +
+      '<p class="status" id="status" role="alert"></p>' +
+      '</form><footer>Pesquisa de satisfação</footer>';
+
+    var preenchido = document.getElementById("sorrisoPreenchido");
+    var comprimento = 0;
+    try {
+      comprimento = preenchido.getTotalLength();
+      preenchido.style.strokeDasharray = comprimento;
+      preenchido.style.strokeDashoffset = comprimento;
+    } catch (e) { /* SVG sem suporte: a linha fica só no trilho */ }
+
+    function desenharSorriso(n) {
+      if (!comprimento) return;
+      preenchido.style.strokeDashoffset = comprimento * (1 - n / 10);
+    }
+
+    var scaleBtns = app.querySelectorAll(".scale button");
+    scaleBtns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        nota = parseInt(b.getAttribute("data-nota"), 10);
+        scaleBtns.forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+        desenharSorriso(nota);
+        document.getElementById("status").textContent = "";
+      });
+    });
+
+    document.getElementById("nps-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var status = document.getElementById("status");
+      var btn = document.getElementById("submitBtn");
+      if (nota === null) {
+        status.textContent = "Escolha uma nota de 0 a 10 antes de enviar.";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Enviando…";
+      status.textContent = "";
+      var comentario = document.getElementById("comentario").value.trim();
+      fetch(RESPONDER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token, nota: nota, comentario: comentario })
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (data) {
+          if (data && data.ok === false) {
+            showError("Não foi possível registrar sua resposta", "Este link pode já ter sido usado ou ter expirado.");
+          } else {
+            showThanks();
+          }
+        })
+        .catch(function () {
+          btn.disabled = false;
+          btn.textContent = "Enviar minha resposta";
+          status.textContent = "Não conseguimos enviar agora. Verifique sua conexão e tente novamente.";
+        });
+    });
+  }
+
+  if (!token) {
+    showError("Link inválido", "Este link de pesquisa está incompleto.");
+    return;
+  }
+
+  fetch(RESOLVE_URL + "?t=" + encodeURIComponent(token))
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      if (data && data.ok) {
+        COMPANY_NAME = data.companyName || "";
+        applyBranding(data.branding);
+        if (COMPANY_NAME) document.title = "Pesquisa de Satisfação — " + COMPANY_NAME;
+        renderForm(data);
+      } else {
+        showError("Link inválido ou expirado", "Este link de pesquisa não é mais válido.");
+      }
+    })
+    .catch(function () {
+      showError("Não foi possível carregar a pesquisa", "Verifique sua conexão e tente novamente em alguns instantes.");
+    });
+})();
+</script>
+</body>
+</html>
