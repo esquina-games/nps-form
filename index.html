@@ -152,6 +152,19 @@
   .btn-voltar { margin-bottom: 14px; width: auto; height: 40px; padding: 0 16px; font-size: .95rem; }
   .continuar { margin-top: 22px; }
   .cta-avaliar { margin-top: 22px; max-width: 360px; }
+  .categorias { border: 0; padding: 0; margin: 4px 0 2px; }
+  .categorias legend { font-weight: 700; color: var(--verde-consultorio); margin-bottom: 10px; padding: 0; }
+  .categorias legend .opcional { font-weight: 400; color: var(--texto-suave); }
+  .categorias-lista { display: flex; flex-wrap: wrap; gap: 8px; }
+  .categoria {
+    border: 1.5px solid var(--borda-suave); background: var(--branco-gelo); color: var(--verde-consultorio);
+    border-radius: 999px; padding: 10px 16px; font: inherit; font-size: .98rem; font-weight: 700; cursor: pointer;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .categoria:hover { border-color: var(--verde-consultorio); }
+  .categoria[aria-pressed="true"] { background: var(--verde-consultorio); border-color: var(--verde-consultorio); color: #fff; }
+  .acoes-finais { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; max-width: 360px; }
+  .acoes-finais .cta-avaliar { margin-top: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   .status { margin-top: 14px; color: #B33724; font-size: .97rem; min-height: 1.3em; font-weight: 700; }
@@ -205,6 +218,7 @@
   /* Estado da pesquisa (nada disso vai para o analytics além de nota/etapa). */
   var nota = null;
   var comentario = "";
+  var categoria = null;
   var etapa = 1;
   var enviando = false;
   var avancoTimer = null;
@@ -253,13 +267,56 @@
   }
 
   /* Só http(s): nunca inventa URL nem aceita esquemas perigosos. */
-  function reviewUrlValida() {
-    var u = branding().reviewUrl;
+  function urlValida(u) {
     if (typeof u !== "string") return null;
     try {
       var p = new URL(u.trim());
       return (p.protocol === "https:" || p.protocol === "http:") ? p.href : null;
     } catch (e) { return null; }
+  }
+
+  var CATEGORIAS_PADRAO = ["Atendimento", "Preço", "Espera", "Qualidade", "Outro"];
+
+  /* Categorias do detrator: branding.categoriasDetrator (lista do tenant,
+     máx. 6, textos curtos). Lista vazia desliga; ausente/inválida usa o padrão. */
+  function categoriasDetrator() {
+    var lista = branding().categoriasDetrator;
+    if (!Array.isArray(lista)) return CATEGORIAS_PADRAO.slice();
+    var vistas = {}, out = [];
+    lista.forEach(function (item) {
+      if (typeof item !== "string") return;
+      var v = item.trim().slice(0, 40);
+      if (!v || vistas[v.toLowerCase()]) return;
+      vistas[v.toLowerCase()] = true;
+      if (out.length < 6) out.push(v);
+    });
+    return out;
+  }
+
+  /* Tela final: branding.acoesFinais {promotor|neutro|detrator: [{rotulo,url}]},
+     máx. 2 por faixa. reviewUrl legado vira ação do promotor se houver vaga. */
+  function acoesFinais() {
+    var b = branding();
+    var cfg = (b.acoesFinais && typeof b.acoesFinais === "object") ? b.acoesFinais : {};
+    var faixa = nota === null ? null : zonaDaNota(nota);
+    var lista = faixa && Array.isArray(cfg[faixa]) ? cfg[faixa] : [];
+    var out = [], urls = {};
+    lista.forEach(function (item) {
+      if (!item || typeof item !== "object" || out.length >= 2) return;
+      var rotulo = typeof item.rotulo === "string" ? item.rotulo.trim().slice(0, 40) : "";
+      var url = urlValida(item.url);
+      if (!rotulo || !url || urls[url]) return;
+      urls[url] = true;
+      out.push({ rotulo: rotulo, url: url });
+    });
+    if (faixa === "promotor" && out.length < 2) {
+      var legado = urlValida(b.reviewUrl);
+      if (legado && !urls[legado]) {
+        var rotuloLegado = textoStr(b.reviewRotulo) || "Avaliar no Google";
+        out.push({ rotulo: rotuloLegado.trim().slice(0, 40), url: legado });
+      }
+    }
+    return out;
   }
 
   function reduzMovimento() {
@@ -314,6 +371,7 @@
       if (typeof extra.nota === "number") corpo.nota = extra.nota;
       if (typeof extra.etapa === "number") corpo.etapa = extra.etapa;
       if (typeof extra.duracaoMs === "number") corpo.duracaoMs = extra.duracaoMs;
+      if (typeof extra.categoria === "string" && extra.categoria) corpo.categoria = extra.categoria;
     }
     postarEvento(corpo);
   }
@@ -327,7 +385,7 @@
   function abandonar() {
     if (!comecou || concluiu || abandonoEnviado || enviando) return;
     abandonoEnviado = true;
-    evento("abandonou", { etapa: etapa, nota: nota === null ? undefined : nota, duracaoMs: Date.now() - t0 });
+    evento("abandonou", { etapa: etapa, nota: nota === null ? undefined : nota, duracaoMs: Date.now() - t0, categoria: categoria || undefined });
   }
   window.addEventListener("pagehide", abandonar);
   document.addEventListener("visibilitychange", function () {
@@ -369,9 +427,12 @@
 
   function showThanks() {
     var b = branding();
-    var url = (nota !== null && nota >= 9) ? reviewUrlValida() : null;
-    var cta = url
-      ? '<a class="btn-secundario cta-avaliar" id="cta-avaliar" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Avaliar no Google</a>'
+    var acoes = acoesFinais();
+    var cta = acoes.length
+      ? '<div class="acoes-finais">' + acoes.map(function (a, i) {
+          return '<a class="btn-secundario cta-avaliar cta-final"' + (i === 0 ? ' id="cta-avaliar"' : '') +
+            ' href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer">' + esc(a.rotulo) + '</a>';
+        }).join("") + '</div>'
       : '';
     app.innerHTML =
       '<div class="marca">' + marcaSVG() + '<span>' + esc(marcaNome()) + '</span></div>' +
@@ -431,6 +492,7 @@
     scaleBtns.forEach(function (btn) {
       btn.addEventListener("click", function () {
         nota = parseInt(btn.getAttribute("data-nota"), 10);
+        if (nota > 6) categoria = null;
         scaleBtns.forEach(function (x) { x.setAttribute("aria-pressed", x === btn ? "true" : "false"); });
         desenharSorriso(nota);
         document.getElementById("status").textContent = "";
@@ -449,19 +511,38 @@
   function renderEtapa2(foco) {
     etapa = 2;
     var tx = textosEtapa2(nota);
+    var cats = nota <= 6 ? categoriasDetrator() : [];
+    if (categoria && cats.indexOf(categoria) === -1) categoria = null;
+    var categoriasHTML = cats.length
+      ? '<fieldset class="categorias"><legend>O que mais pesou? <span class="opcional">(opcional)</span></legend>' +
+        '<div class="categorias-lista" role="group" aria-label="Categoria do motivo">' +
+        cats.map(function (c) {
+          return '<button type="button" class="categoria" data-categoria="' + esc(c) + '" aria-pressed="' + (categoria === c ? "true" : "false") + '">' + esc(c) + '</button>';
+        }).join("") + '</div></fieldset>'
+      : '';
     app.innerHTML =
       '<div class="marca">' + marcaSVG() + '<span>' + esc(COMPANY_NAME) + '</span></div>' +
       progressoHTML(2) +
       '<button type="button" class="btn-secundario btn-voltar" id="voltarBtn" aria-label="Voltar e alterar a nota">← Voltar</button>' +
       '<p class="nota-atual">Sua nota: <strong id="nota-atual">' + nota + '</strong></p>' +
       '<h1 id="titulo-etapa" tabindex="-1">' + esc(tx.titulo) + '</h1>' +
-      '<form id="nps-form" novalidate>' +
+      '<form id="nps-form" novalidate>' + categoriasHTML +
       '<label for="comentario" class="sr-only">Comentário <span class="opcional">(opcional)</span></label>' +
       '<textarea id="comentario" maxlength="2000" placeholder="' + esc(tx.placeholder) + '"></textarea>' +
       '<p class="hint">Opcional. Sua resposta será usada apenas para melhorar o atendimento.</p>' +
       '<button class="submit" type="submit" id="submitBtn">Enviar minha resposta</button>' +
       '<p class="status" id="status" role="status" aria-live="polite"></p>' +
       '</form><footer>Pesquisa de satisfação</footer>';
+
+    app.querySelectorAll(".categoria").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var valor = btn.getAttribute("data-categoria");
+        categoria = categoria === valor ? null : valor;
+        app.querySelectorAll(".categoria").forEach(function (x) {
+          x.setAttribute("aria-pressed", x.getAttribute("data-categoria") === categoria ? "true" : "false");
+        });
+      });
+    });
 
     var ta = document.getElementById("comentario");
     ta.value = comentario;
@@ -489,7 +570,9 @@
       fetch(RESPONDER_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token, nota: nota, comentario: texto })
+        body: JSON.stringify(categoria && nota <= 6
+          ? { token: token, nota: nota, comentario: texto, categoria: categoria }
+          : { token: token, nota: nota, comentario: texto })
       })
         .then(function (r) { return r.json().catch(function () { return {}; }); })
         .then(function (data) {
@@ -499,7 +582,7 @@
             showError("Não foi possível registrar sua resposta", "Este link pode já ter sido usado ou ter expirado.");
           } else {
             concluiu = true;
-            eventoUnico("concluiu", { nota: nota, etapa: 2, duracaoMs: Date.now() - t0 });
+            eventoUnico("concluiu", { nota: nota, etapa: 2, duracaoMs: Date.now() - t0, categoria: categoria || undefined });
             showThanks();
           }
         })
