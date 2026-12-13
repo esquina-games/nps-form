@@ -131,6 +131,29 @@
   :focus-visible { outline: 3px solid var(--coral-sorriso); outline-offset: 3px; }
   .scale button:focus-visible { outline-offset: 2px; }
 
+
+  /* Progresso por etapa (conversacional) */
+  .progresso { margin: 0 0 22px; }
+  .progresso-texto { font-size: .88rem; color: var(--texto-suave); margin: 0 0 6px; font-weight: 700; }
+  .progresso-trilho { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--hortela) 45%, transparent); overflow: hidden; }
+  .progresso-barra { height: 100%; border-radius: 999px; background: var(--coral-sorriso); transition: width .3s ease; }
+  h1:focus { outline: none; }
+  .nota-atual { margin: 0 0 6px; color: var(--texto-suave); font-size: 1.02rem; }
+  .nota-atual strong { color: var(--verde-consultorio); font-family: "Fraunces", Georgia, serif; font-size: 1.2rem; }
+  .acoes { display: flex; flex-direction: column; gap: 10px; margin-top: 28px; }
+  .acoes .submit { margin-top: 0; }
+  .btn-secundario {
+    width: 100%; height: 48px; border-radius: 999px; background: transparent;
+    border: 1.5px solid var(--borda-suave); color: var(--verde-consultorio);
+    font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  }
+  .btn-secundario:hover { border-color: var(--verde-consultorio); }
+  .btn-voltar { margin-bottom: 14px; width: auto; height: 40px; padding: 0 16px; font-size: .95rem; }
+  .continuar { margin-top: 22px; }
+  .cta-avaliar { margin-top: 22px; max-width: 360px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
   .status { margin-top: 14px; color: #B33724; font-size: .97rem; min-height: 1.3em; font-weight: 700; }
   .spinner { color: var(--texto-suave); padding: 48px 0; font-size: 1.05rem; }
   .error, .thanks { padding-top: 24px; }
@@ -161,7 +184,7 @@
     .sorriso-linha { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; }
+    * { transition: none !important; scroll-behavior: auto !important; }
   }
 </style>
 </head>
@@ -173,15 +196,24 @@
 (function () {
   var RESOLVE_URL = "https://n8n.esquinaco.com.br/webhook/nps-resolve";
   var RESPONDER_URL = "https://n8n.esquinaco.com.br/webhook/nps-responder";
+  var EVENTO_URL = "https://n8n.esquinaco.com.br/webhook/nps-evento";
+  var AVANCO_MS = 350;
   var app = document.getElementById("app");
   var params = new URLSearchParams(location.search);
   var token = params.get("t") || "";
+
+  /* Estado da pesquisa (nada disso vai para o analytics além de nota/etapa). */
   var nota = null;
+  var comentario = "";
+  var etapa = 1;
+  var enviando = false;
+  var avancoTimer = null;
 
   /* Branding do tenant, devolvido pelo resolver a partir da Company
      (campo npsContexto no Twenty). Sem branding, vale o padrão (clínica). */
   var BRANDING = null;
   var COMPANY_NAME = "";
+  var PERSON_FIRST_NAME = "";
 
   var DEFAULT_BRANDING = {
     primaria: "#0F4C46", fundo: "#E3F2EC", linha: "#8FD0C0", acento: "#F2664F",
@@ -193,7 +225,46 @@
     agradecimentoTexto: "Sua resposta foi registrada. Agradecemos por dedicar um momento para nos avaliar — sua opinião nos ajuda a cuidar cada vez melhor de você."
   };
 
+  /* Textos da etapa 2 por zona da nota. O branding pode sobrescrever
+     (comentario<Zona>Titulo / comentario<Zona>Placeholder); sem isso, vale o local. */
+  var ZONAS = {
+    detrator: { chave: "Detrator", titulo: "O que faltou pra ser melhor?", placeholder: "Qual foi o principal motivo da sua nota?" },
+    neutro: { chave: "Neutro", titulo: "O que faria você dar 10?", placeholder: null },
+    promotor: { chave: "Promotor", titulo: "Que bom! O que você mais gostou?", placeholder: null }
+  };
+
   function branding() { return BRANDING || DEFAULT_BRANDING; }
+
+  function zonaDaNota(n) {
+    if (n <= 6) return "detrator";
+    if (n <= 8) return "neutro";
+    return "promotor";
+  }
+
+  function textoStr(v) { return typeof v === "string" && v.trim() ? v : null; }
+
+  function textosEtapa2(n) {
+    var b = branding();
+    var z = ZONAS[zonaDaNota(n)];
+    return {
+      titulo: textoStr(b["comentario" + z.chave + "Titulo"]) || z.titulo,
+      placeholder: textoStr(b["comentario" + z.chave + "Placeholder"]) || z.placeholder || b.comentarioPlaceholder || DEFAULT_BRANDING.comentarioPlaceholder
+    };
+  }
+
+  /* Só http(s): nunca inventa URL nem aceita esquemas perigosos. */
+  function reviewUrlValida() {
+    var u = branding().reviewUrl;
+    if (typeof u !== "string") return null;
+    try {
+      var p = new URL(u.trim());
+      return (p.protocol === "https:" || p.protocol === "http:") ? p.href : null;
+    } catch (e) { return null; }
+  }
+
+  function reduzMovimento() {
+    try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; }
+  }
 
   function applyBranding(b) {
     if (!b) return;
@@ -209,6 +280,61 @@
     r.setProperty("--borda-suave", b.borda);
   }
 
+  /* ---------- Analytics (fire-and-forget; nunca quebra a pesquisa) ---------- */
+  var t0 = Date.now();
+  var jaEnviou = {};          // visualizou, comecou, etapa2, concluiu: no máximo 1x cada
+  var comecou = false;
+  var concluiu = false;
+  var abandonoEnviado = false;
+
+  function postarEvento(corpo) {
+    try {
+      /* text/plain (com JSON dentro) é "requisição simples": sem preflight e sem
+         credenciais obrigatórias — sendBeacon com application/json exigiria
+         Allow-Credentials/origem explícita no CORS e seria bloqueado com "*". */
+      var json = JSON.stringify(corpo);
+      var ok = false;
+      if (navigator.sendBeacon) {
+        try { ok = navigator.sendBeacon(EVENTO_URL, new Blob([json], { type: "text/plain;charset=UTF-8" })); } catch (e) { ok = false; }
+      }
+      if (!ok && typeof fetch === "function") {
+        fetch(EVENTO_URL, {
+          method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: json, keepalive: true
+        }).catch(function () { /* silencioso */ });
+      }
+    } catch (e) { /* silencioso */ }
+  }
+
+  /* Sem token não há chave para o backend: nada é enviado. Nunca inclui comentário. */
+  function evento(nome, extra) {
+    if (!token) return;
+    var corpo = { token: token, evento: nome };
+    if (extra) {
+      if (typeof extra.nota === "number") corpo.nota = extra.nota;
+      if (typeof extra.etapa === "number") corpo.etapa = extra.etapa;
+      if (typeof extra.duracaoMs === "number") corpo.duracaoMs = extra.duracaoMs;
+    }
+    postarEvento(corpo);
+  }
+
+  function eventoUnico(nome, extra) {
+    if (jaEnviou[nome]) return;
+    jaEnviou[nome] = true;
+    evento(nome, extra);
+  }
+
+  function abandonar() {
+    if (!comecou || concluiu || abandonoEnviado || enviando) return;
+    abandonoEnviado = true;
+    evento("abandonou", { etapa: etapa, nota: nota === null ? undefined : nota, duracaoMs: Date.now() - t0 });
+  }
+  window.addEventListener("pagehide", abandonar);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") abandonar();
+  });
+
+  /* ---------- Util de tela ---------- */
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -221,10 +347,21 @@
 
   function marcaNome() { return COMPANY_NAME || "Pesquisa de satisfação"; }
 
+  function focarTitulo() {
+    var h = document.getElementById("titulo-etapa");
+    if (h && h.focus) { try { h.focus({ preventScroll: false }); } catch (e) { h.focus(); } }
+  }
+
+  function progressoHTML(n) {
+    return '<div class="progresso" role="progressbar" aria-label="Etapa ' + n + ' de 2" aria-valuemin="1" aria-valuemax="2" aria-valuenow="' + n + '">' +
+      '<p class="progresso-texto" id="progresso-texto">' + n + ' de 2</p>' +
+      '<div class="progresso-trilho"><div class="progresso-barra" style="width:' + (n * 50) + '%"></div></div></div>';
+  }
+
   function showError(title, msg) {
     app.innerHTML =
       '<div class="marca">' + marcaSVG() + '<span>' + esc(marcaNome()) + '</span></div>' +
-      '<div class="error"><h1>' + esc(title) + '</h1><p>' + esc(msg) + '</p>' +
+      '<div class="error"><h1 id="titulo-etapa" tabindex="-1">' + esc(title) + '</h1><p>' + esc(msg) + '</p>' +
       '<p>Se você recebeu este link recentemente, tente abri-lo novamente. ' +
       'Se o problema continuar, fale com quem enviou a pesquisa.</p></div>' +
       '<footer>Pesquisa de satisfação</footer>';
@@ -232,48 +369,50 @@
 
   function showThanks() {
     var b = branding();
+    var url = (nota !== null && nota >= 9) ? reviewUrlValida() : null;
+    var cta = url
+      ? '<a class="btn-secundario cta-avaliar" id="cta-avaliar" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Avaliar no Google</a>'
+      : '';
     app.innerHTML =
       '<div class="marca">' + marcaSVG() + '<span>' + esc(marcaNome()) + '</span></div>' +
       '<div class="thanks">' +
       '<svg class="sorriso-grande" width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="34" style="fill:var(--verde-consultorio)"/><path d="M20 34 Q36 52 52 34" fill="none" style="stroke:var(--coral-sorriso)" stroke-width="4" stroke-linecap="round"/><circle cx="26" cy="26" r="3" fill="#fff"/><circle cx="46" cy="26" r="3" fill="#fff"/></svg>' +
-      '<h1>' + esc(b.agradecimentoTitulo) + '</h1>' +
-      '<p>' + esc(b.agradecimentoTexto) + '</p></div>' +
+      '<h1 id="titulo-etapa" tabindex="-1">' + esc(b.agradecimentoTitulo) + '</h1>' +
+      '<p>' + esc(b.agradecimentoTexto) + '</p>' + cta + '</div>' +
       '<footer>Pesquisa de satisfação</footer>';
+    focarTitulo();
   }
 
-  function renderForm(data) {
+  /* ---------- Etapa 1: nota ---------- */
+  function renderEtapa1(foco) {
+    etapa = 1;
     var b = branding();
-    var companyName = data.companyName || "";
-    var personFirstName = data.personFirstName || "";
-    var greeting = personFirstName ? "<p class=\"hello\">Olá, <strong>" + esc(personFirstName) + "</strong>!</p>" : "";
+    var greeting = PERSON_FIRST_NAME ? "<p class=\"hello\">Olá, <strong>" + esc(PERSON_FIRST_NAME) + "</strong>!</p>" : "";
     var buttons = "";
     for (var i = 0; i <= 10; i++) {
-      buttons += '<button type="button" data-nota="' + i + '" aria-pressed="false" aria-label="Nota ' + i + ' de 10">' + i + '</button>';
+      buttons += '<button type="button" data-nota="' + i + '" aria-pressed="' + (nota === i ? "true" : "false") + '" aria-label="Nota ' + i + ' de 10">' + i + '</button>';
     }
     app.innerHTML =
-      '<div class="marca">' + marcaSVG() + '<span>' + esc(companyName) + '</span></div>' +
+      '<div class="marca">' + marcaSVG() + '<span>' + esc(COMPANY_NAME) + '</span></div>' +
+      progressoHTML(1) +
       greeting +
-      '<h1>' + esc(b.pergunta) + '</h1>' +
+      '<h1 id="titulo-etapa" tabindex="-1">' + esc(b.pergunta) + '</h1>' +
       '<p class="pergunta-sub">' + esc(b.subtitulo) + '</p>' +
-      '<form id="nps-form" novalidate>' +
       '<div class="sorriso-wrap"><div class="scale" role="group" aria-label="Nota de 0 a 10">' + buttons + '</div>' +
       '<svg class="sorriso-linha" viewBox="0 0 600 26" preserveAspectRatio="none" aria-hidden="true">' +
       '<path class="trilho" id="sorrisoTrilho" d="M10 4 Q300 44 590 4"/>' +
       '<path class="preenchido" id="sorrisoPreenchido" d="M10 4 Q300 44 590 4"/></svg></div>' +
       '<div class="labels"><span>Não recomendaria</span><span>Recomendaria muito</span></div>' +
-      '<label for="comentario">Quer contar um pouco mais? <span class="opcional">(opcional)</span></label>' +
-      '<textarea id="comentario" maxlength="2000" placeholder="' + esc(b.comentarioPlaceholder) + '"></textarea>' +
-      '<p class="hint">Sua resposta será usada apenas para melhorar o atendimento.</p>' +
-      '<button class="submit" type="submit" id="submitBtn">Enviar minha resposta</button>' +
-      '<p class="status" id="status" role="alert"></p>' +
-      '</form><footer>Pesquisa de satisfação</footer>';
+      '<button class="submit continuar" type="button" id="continuarBtn"' + (nota === null ? ' hidden' : '') + '>Continuar</button>' +
+      '<p class="status" id="status" role="status" aria-live="polite"></p>' +
+      '<footer>Pesquisa de satisfação</footer>';
 
     var preenchido = document.getElementById("sorrisoPreenchido");
     var comprimento = 0;
     try {
       comprimento = preenchido.getTotalLength();
       preenchido.style.strokeDasharray = comprimento;
-      preenchido.style.strokeDashoffset = comprimento;
+      preenchido.style.strokeDashoffset = comprimento * (1 - (nota === null ? 0 : nota / 10));
     } catch (e) { /* SVG sem suporte: a linha fica só no trilho */ }
 
     function desenharSorriso(n) {
@@ -282,46 +421,98 @@
     }
 
     var scaleBtns = app.querySelectorAll(".scale button");
-    scaleBtns.forEach(function (b) {
-      b.addEventListener("click", function () {
-        nota = parseInt(b.getAttribute("data-nota"), 10);
-        scaleBtns.forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+    var continuarBtn = document.getElementById("continuarBtn");
+
+    function irParaEtapa2() {
+      if (avancoTimer) { clearTimeout(avancoTimer); avancoTimer = null; }
+      renderEtapa2(true);
+    }
+
+    scaleBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        nota = parseInt(btn.getAttribute("data-nota"), 10);
+        scaleBtns.forEach(function (x) { x.setAttribute("aria-pressed", x === btn ? "true" : "false"); });
         desenharSorriso(nota);
         document.getElementById("status").textContent = "";
+        if (!comecou) { comecou = true; eventoUnico("comecou", { nota: nota, etapa: 1 }); }
+        if (avancoTimer) clearTimeout(avancoTimer);
+        if (reduzMovimento()) { irParaEtapa2(); return; }
+        avancoTimer = setTimeout(irParaEtapa2, AVANCO_MS);
       });
+    });
+    continuarBtn.addEventListener("click", function () { if (nota !== null) irParaEtapa2(); });
+
+    if (foco) focarTitulo();
+  }
+
+  /* ---------- Etapa 2: comentário condicional ---------- */
+  function renderEtapa2(foco) {
+    etapa = 2;
+    var tx = textosEtapa2(nota);
+    app.innerHTML =
+      '<div class="marca">' + marcaSVG() + '<span>' + esc(COMPANY_NAME) + '</span></div>' +
+      progressoHTML(2) +
+      '<button type="button" class="btn-secundario btn-voltar" id="voltarBtn" aria-label="Voltar e alterar a nota">← Voltar</button>' +
+      '<p class="nota-atual">Sua nota: <strong id="nota-atual">' + nota + '</strong></p>' +
+      '<h1 id="titulo-etapa" tabindex="-1">' + esc(tx.titulo) + '</h1>' +
+      '<form id="nps-form" novalidate>' +
+      '<label for="comentario" class="sr-only">Comentário <span class="opcional">(opcional)</span></label>' +
+      '<textarea id="comentario" maxlength="2000" placeholder="' + esc(tx.placeholder) + '"></textarea>' +
+      '<p class="hint">Opcional. Sua resposta será usada apenas para melhorar o atendimento.</p>' +
+      '<button class="submit" type="submit" id="submitBtn">Enviar minha resposta</button>' +
+      '<p class="status" id="status" role="status" aria-live="polite"></p>' +
+      '</form><footer>Pesquisa de satisfação</footer>';
+
+    var ta = document.getElementById("comentario");
+    ta.value = comentario;
+    ta.addEventListener("input", function () { comentario = ta.value; });
+
+    eventoUnico("etapa2", { nota: nota, etapa: 2 });
+
+    document.getElementById("voltarBtn").addEventListener("click", function () {
+      comentario = ta.value;
+      renderEtapa1(true);
     });
 
     document.getElementById("nps-form").addEventListener("submit", function (e) {
       e.preventDefault();
+      if (enviando) return;
       var status = document.getElementById("status");
       var btn = document.getElementById("submitBtn");
-      if (nota === null) {
-        status.textContent = "Escolha uma nota de 0 a 10 antes de enviar.";
-        return;
-      }
+      if (nota === null) { renderEtapa1(true); return; }
+      enviando = true;
       btn.disabled = true;
       btn.textContent = "Enviando…";
       status.textContent = "";
-      var comentario = document.getElementById("comentario").value.trim();
+      comentario = ta.value;
+      var texto = comentario.trim();
       fetch(RESPONDER_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token, nota: nota, comentario: comentario })
+        body: JSON.stringify({ token: token, nota: nota, comentario: texto })
       })
         .then(function (r) { return r.json().catch(function () { return {}; }); })
         .then(function (data) {
+          enviando = false;
           if (data && data.ok === false) {
+            evento("erro", { etapa: 2, nota: nota });
             showError("Não foi possível registrar sua resposta", "Este link pode já ter sido usado ou ter expirado.");
           } else {
+            concluiu = true;
+            eventoUnico("concluiu", { nota: nota, etapa: 2, duracaoMs: Date.now() - t0 });
             showThanks();
           }
         })
         .catch(function () {
+          enviando = false;
+          evento("erro", { etapa: 2, nota: nota });
           btn.disabled = false;
           btn.textContent = "Enviar minha resposta";
           status.textContent = "Não conseguimos enviar agora. Verifique sua conexão e tente novamente.";
         });
     });
+
+    if (foco) focarTitulo();
   }
 
   if (!token) {
@@ -334,14 +525,18 @@
     .then(function (data) {
       if (data && data.ok) {
         COMPANY_NAME = data.companyName || "";
+        PERSON_FIRST_NAME = data.personFirstName || "";
         applyBranding(data.branding);
         if (COMPANY_NAME) document.title = "Pesquisa de Satisfação — " + COMPANY_NAME;
-        renderForm(data);
+        renderEtapa1(false);
+        eventoUnico("visualizou", { etapa: 1 });
       } else {
+        evento("erro", { etapa: 1 });
         showError("Link inválido ou expirado", "Este link de pesquisa não é mais válido.");
       }
     })
     .catch(function () {
+      evento("erro", { etapa: 1 });
       showError("Não foi possível carregar a pesquisa", "Verifique sua conexão e tente novamente em alguns instantes.");
     });
 })();
